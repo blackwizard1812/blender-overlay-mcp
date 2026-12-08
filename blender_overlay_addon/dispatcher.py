@@ -182,10 +182,8 @@ class Dispatcher:
         """Dynamically resolve handler from sys.modules using the real __package__."""
         pkg = __package__
         if not pkg:
-            # Addon loaded as standalone module or root
-            full_mod_name = f"blender_overlay_addon.overlay_ops.{module_subname}"
-        else:
-            full_mod_name = f"{pkg}.overlay_ops.{module_subname}"
+            raise RuntimeError("Cannot resolve overlay_ops: __package__ is not defined.")
+        full_mod_name = f"{pkg}.overlay_ops.{module_subname}"
 
         mod = sys.modules.get(full_mod_name)
         if mod is None:
@@ -206,7 +204,11 @@ class Dispatcher:
         """Perform sequential non-transactional hot-reload of overlay_ops modules."""
         pkg = __package__
         if not pkg:
-            pkg = "blender_overlay_addon"
+            return {
+                "id": req_id,
+                "status": "ERROR",
+                "error": {"code": "RELOAD_FAILED", "message": "Cannot determine __package__ for hot-reload."},
+            }
 
         modules = [
             f"{pkg}.overlay_ops.scene_ops",

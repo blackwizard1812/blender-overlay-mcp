@@ -74,6 +74,13 @@ def build_addon_zip() -> None:
                 files_added += 1
                 print(f"  + {arcname}")
 
+        license_path = BASE_DIR / "LICENSE"
+        if license_path.exists():
+            arcname = Path("blender_overlay_addon") / "LICENSE"
+            zf.write(license_path, arcname=str(arcname))
+            files_added += 1
+            print(f"  + {arcname}")
+
     zip_size_kb = OUTPUT_ZIP.stat().st_size / 1024
     print()
     print(f"Success! Created {OUTPUT_ZIP} ({zip_size_kb:.1f} KB, {files_added} files).")

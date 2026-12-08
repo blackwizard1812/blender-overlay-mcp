@@ -4,6 +4,7 @@ Implements:
 - 2 MiB send-size verification prior to network transmission.
 - 48 MiB receive-size handling for base64 responses.
 - Big-Endian uint32 framing and socket connection management.
+- Thread-safe socket locking across concurrent tool executions.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import json
 import logging
 import socket
 import struct
+import threading
 import uuid
 from typing import Any
 
@@ -40,12 +42,15 @@ class BlenderProtocolError(BlenderClientError):
 
 
 class BlenderOverlayClient:
-    """Synchronous TCP client communicating with Blender Overlay Addon."""
+    """Synchronous TCP client communicating with Blender Overlay Addon.
+    Thread-safe: protects the shared socket with an internal lock.
+    """
 
     def __init__(self, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT):
         self.host = host
         self.port = port
         self._sock: socket.socket | None = None
+        self._lock = threading.Lock()
 
     def _ensure_connected(self) -> socket.socket:
         """Connect to Blender socket if not currently connected."""
@@ -66,12 +71,13 @@ class BlenderOverlayClient:
 
     def close(self) -> None:
         """Close connection to Blender."""
-        if self._sock:
-            try:
-                self._sock.close()
-            except OSError:
-                pass
-            self._sock = None
+        with self._lock:
+            if self._sock:
+                try:
+                    self._sock.close()
+                except OSError:
+                    pass
+                self._sock = None
 
     def send_request(
         self,
@@ -79,7 +85,7 @@ class BlenderOverlayClient:
         action: str | None = None,
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Send a framed request to Blender and return parsed JSON response."""
+        """Send a framed request to Blender and return parsed JSON response in a thread-safe manner."""
         token = load_auth_token()
         if not token:
             raise BlenderClientError(
@@ -104,19 +110,25 @@ class BlenderOverlayClient:
                 f"Request payload ({len(raw_bytes)} bytes) exceeds client-side maximum limit of {MAX_SEND_SIZE} bytes."
             )
 
-        sock = self._ensure_connected()
         framed_msg = struct.pack(">I", len(raw_bytes)) + raw_bytes
 
-        try:
-            sock.sendall(framed_msg)
-            return self._read_response(sock)
-        except (socket.timeout, OSError) as e:
-            self.close()
-            raise BlenderConnectionError(f"Socket error communicating with Blender: {e}") from e
+        with self._lock:
+            sock = self._ensure_connected()
+            try:
+                sock.sendall(framed_msg)
+                return self._read_response(sock)
+            except (socket.timeout, OSError) as e:
+                # Invalidate socket inside lock
+                if self._sock:
+                    try:
+                        self._sock.close()
+                    except OSError:
+                        pass
+                    self._sock = None
+                raise BlenderConnectionError(f"Socket error communicating with Blender: {e}") from e
 
     def _read_response(self, sock: socket.socket) -> dict[str, Any]:
         """Read 4-byte header and full payload up to 48 MiB."""
-        # Read 4 bytes length
         header = self._recv_exact(sock, HEADER_SIZE)
         length = struct.unpack(">I", header)[0]
 

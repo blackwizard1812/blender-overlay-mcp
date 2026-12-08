@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from typing import Annotated, Literal, Union
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class CreatePrimitiveAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     action: Literal["mesh.create_primitive"]
     primitive_type: Literal["CUBE", "CYLINDER", "SPHERE", "PLANE"] = Field(
         description="Type of geometric primitive to instantiate."
@@ -23,6 +25,8 @@ class CreatePrimitiveAction(BaseModel):
 
 
 class TransformObjectAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     action: Literal["mesh.transform"]
     target_name: str = Field(min_length=1, description="Name of the object to modify.")
     location: tuple[float, float, float] | None = Field(default=None, description="New [X, Y, Z] location.")
@@ -31,6 +35,8 @@ class TransformObjectAction(BaseModel):
 
 
 class ApplyMaterialAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     action: Literal["material.apply_basic"]
     target_object: str = Field(min_length=1, description="Name of the object receiving the material.")
     material_name: str = Field(min_length=1, max_length=64, description="Name of the material.")
@@ -41,8 +47,16 @@ class ApplyMaterialAction(BaseModel):
     metallic: float = Field(default=0.0, ge=0.0, le=1.0, description="Metallic coefficient (0.0 to 1.0).")
     roughness: float = Field(default=0.5, ge=0.0, le=1.0, description="Surface roughness (0.0 to 1.0).")
 
+    @field_validator("base_color")
+    @classmethod
+    def validate_rgba_bounds(cls, v: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+        for i, channel in enumerate(v):
+            if not (0.0 <= channel <= 1.0):
+                raise ValueError(f"Color channel {i} ({channel}) is out of bounds [0.0, 1.0].")
+        return v
 
-# Discriminated union by 'action' field
+
+# Discriminated union by action field
 ExecuteActionParams = Annotated[
     Union[CreatePrimitiveAction, TransformObjectAction, ApplyMaterialAction],
     Field(discriminator="action"),

@@ -23,6 +23,7 @@ from .client_transport import BlenderClientError, BlenderOverlayClient
 from .schemas.actions import (
     ApplyMaterialAction,
     CreatePrimitiveAction,
+    ExecuteActionParams,
     TransformObjectAction,
 )
 from .schemas.inspect import InspectSceneParams
@@ -84,8 +85,7 @@ def blender_inspect_scene(
 
 @mcp.tool()
 def blender_execute_action(
-    action: Literal["mesh.create_primitive", "mesh.transform", "material.apply_basic"],
-    parameters: dict[str, Any],
+    params: ExecuteActionParams,
 ) -> str:
     """Execute a deterministic, declarative modification in the Blender scene.
 
@@ -94,28 +94,14 @@ def blender_execute_action(
     - 'mesh.transform': Updates location, rotation_euler, or scale of target_name.
     - 'material.apply_basic': Creates or assigns a Principled BSDF material (base_color, metallic, roughness).
     """
-    # 1. Validate through strict Pydantic models
     try:
-        if action == "mesh.create_primitive":
-            validated = CreatePrimitiveAction(action=action, **parameters)
-        elif action == "mesh.transform":
-            validated = TransformObjectAction(action=action, **parameters)
-        elif action == "material.apply_basic":
-            validated = ApplyMaterialAction(action=action, **parameters)
-        else:
-            return f"Unsupported action: '{action}'."
-    except Exception as e:
-        return f"Parameter validation error for action '{action}': {e}"
-
-    # 2. Transmit to Blender
-    try:
-        resp = _client.send_request("CALL", action=action, params=validated.model_dump(exclude_none=True))
+        resp = _client.send_request("CALL", action=params.action, params=params.model_dump(exclude_none=True))
     except BlenderClientError as e:
         return f"Error communicating with Blender: {e}"
 
     if resp.get("status") == "ERROR":
         err = resp.get("error", {})
-        return f"Blender Execution Error ({err.get('code', 'UNKNOWN')}): {err.get('message')}"
+        return f"Blender Execution Error ({err.get(code, UNKNOWN)}): {err.get(message)}"
 
     return json.dumps(resp.get("result", {}), indent=2)
 

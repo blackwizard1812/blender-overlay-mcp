@@ -43,10 +43,17 @@ class AuthManager:
         target_dir = os.path.dirname(self.token_path)
         os.makedirs(target_dir, mode=0o700, exist_ok=True)
 
-        # Open exclusively with 0600 permissions
+        # Open exclusively with 0600 permissions, ensuring existing file permissions are fixed
+        if os.path.exists(self.token_path):
+            try:
+                os.remove(self.token_path)
+            except OSError:
+                pass
+
         flags = os.O_CREAT | os.O_WRONLY | os.O_TRUNC
         fd = os.open(self.token_path, flags, 0o600)
         try:
+            os.fchmod(fd, 0o600)
             with open(fd, "w", encoding="utf-8") as f:
                 f.write(self._token.strip())
         except Exception:

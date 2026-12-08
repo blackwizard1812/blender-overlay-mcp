@@ -28,9 +28,9 @@ class TestInspectSceneParams(unittest.TestCase):
         params = InspectSceneParams(mode="object_details", object_name="Pillar_01")
         self.assertEqual(params.object_name, "Pillar_01")
 
-    def test_summary_strips_type_filter(self):
-        params = InspectSceneParams(mode="summary", type_filter=["MESH"])
-        self.assertIsNone(params.type_filter)
+    def test_summary_rejects_type_filter(self):
+        with self.assertRaises(ValueError):
+            InspectSceneParams(mode="summary", type_filter=["MESH"])
 
     def test_limit_bounds(self):
         with self.assertRaises(ValidationError):

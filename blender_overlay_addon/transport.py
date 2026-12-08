@@ -16,6 +16,7 @@ import select
 import socket
 import struct
 import threading
+import time
 from typing import TYPE_CHECKING, Any, Callable
 
 if TYPE_CHECKING:
@@ -159,6 +160,8 @@ class TransportServer:
         self._server_sock: socket.socket | None = None
         self._listener_thread: threading.Thread | None = None
         self._client_threads: list[threading.Thread] = []
+        self._active_clients: set[socket.socket] = set()
+        self._clients_lock = threading.Lock()
 
     def start(self) -> None:
         """Start listening on the loopback socket."""
@@ -178,8 +181,18 @@ class TransportServer:
         logger.info(f"TransportServer listening on {self.host}:{self.port}")
 
     def stop(self) -> None:
-        """Stop listener and close active server socket."""
+        """Stop listener, close active client sockets, and join worker threads."""
         self.running = False
+
+        # Close all active client connections to unblock pending operations
+        with self._clients_lock:
+            for sock in list(self._active_clients):
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+            self._active_clients.clear()
+
         if self._server_sock:
             try:
                 self._server_sock.close()
@@ -189,6 +202,12 @@ class TransportServer:
 
         if self._listener_thread and self._listener_thread.is_alive():
             self._listener_thread.join(timeout=1.0)
+
+        # Join and prune client threads
+        for t in list(self._client_threads):
+            if t.is_alive():
+                t.join(timeout=0.5)
+        self._client_threads.clear()
         logger.info("TransportServer stopped.")
 
     def _accept_loop(self) -> None:
@@ -198,12 +217,16 @@ class TransportServer:
                 if not self._server_sock:
                     break
                 client_sock, client_addr = self._server_sock.accept()
+                with self._clients_lock:
+                    self._active_clients.add(client_sock)
+
                 client_thread = threading.Thread(
                     target=self._handle_client,
                     args=(client_sock, client_addr),
                     name=f"blender_overlay_client_{client_addr[1]}",
                     daemon=True,
                 )
+                self._client_threads = [t for t in self._client_threads if t.is_alive()]
                 self._client_threads.append(client_thread)
                 client_thread.start()
             except socket.timeout:
@@ -226,7 +249,7 @@ class TransportServer:
                     if not chunk:
                         logger.info(f"Client disconnected gracefully: {addr}")
                         break
-                    
+
                     frames = parser.feed(chunk)
                     for frame in frames:
                         self._process_frame(sock, frame)
@@ -251,13 +274,15 @@ class TransportServer:
                     logger.error(f"Unexpected error handling client {addr}: {e}", exc_info=True)
                     break
         finally:
+            with self._clients_lock:
+                self._active_clients.discard(sock)
             try:
                 sock.close()
             except OSError:
                 pass
 
     def _process_frame(self, sock: socket.socket, frame: bytes) -> None:
-        """Parse JSON payload, verify auth token, and enqueue request."""
+        """Parse JSON payload, verify auth token, enqueue request, and monitor disconnects."""
         try:
             msg = json.loads(frame.decode("utf-8"))
         except Exception as e:
@@ -282,15 +307,45 @@ class TransportServer:
         future = RequestFuture(msg)
         self.request_queue.put(future)
 
-        # Wait for completion (with 30s network timeout)
-        wait_success = future.event.wait(timeout=30.0)
-        if not wait_success:
+        # Active polling loop: monitor both future event and client socket disconnect
+        start_time = time.time()
+        timed_out = False
+        disconnected = False
+
+        while not future.event.is_set():
+            if time.time() - start_time > 30.0:
+                timed_out = True
+                break
+
+            # Check if socket disconnected
+            try:
+                readable, _, _ = select.select([sock], [], [], 0.05)
+                if readable:
+                    peek = sock.recv(1, socket.MSG_PEEK)
+                    if peek == b"":
+                        disconnected = True
+                        break
+            except (socket.error, OSError):
+                disconnected = True
+                break
+
+            future.event.wait(timeout=0.05)
+
+        if disconnected:
+            logger.info("Client disconnected before request completion; marking request CANCELLED.")
+            future.mark_cancelled()
+            return
+
+        if timed_out and not future.event.is_set():
             future.mark_timed_out()
-            sock.sendall(pack_frame(json.dumps({
-                "id": msg.get("id"),
-                "status": "ERROR",
-                "error": {"code": "TIMEOUT", "message": "Operation timed out waiting for Blender thread."}
-            }).encode("utf-8")))
+            try:
+                sock.sendall(pack_frame(json.dumps({
+                    "id": msg.get("id"),
+                    "status": "ERROR",
+                    "error": {"code": "TIMEOUT", "message": "Operation timed out waiting for Blender thread."}
+                }).encode("utf-8")))
+            except OSError:
+                pass
             return
 
         # Check response
@@ -300,4 +355,7 @@ class TransportServer:
             "error": {"code": "EMPTY_RESPONSE", "message": "No response was recorded."}
         }
         resp_bytes = json.dumps(response).encode("utf-8")
-        sock.sendall(pack_frame(resp_bytes))
+        try:
+            sock.sendall(pack_frame(resp_bytes))
+        except OSError:
+            pass

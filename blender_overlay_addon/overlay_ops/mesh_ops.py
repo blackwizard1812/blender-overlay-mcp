@@ -41,7 +41,8 @@ def create_primitive(context: Any, params: dict[str, Any]) -> dict[str, Any]:
 
     try:
         if prim_type == "CUBE":
-            bmesh.ops.create_cube(bm, size=2.0)
+            size = float(params.get("size", 2.0))
+            bmesh.ops.create_cube(bm, size=size)
         elif prim_type == "CYLINDER":
             radius = float(params.get("radius", 1.0))
             depth = float(params.get("depth", 2.0))

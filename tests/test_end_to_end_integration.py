@@ -15,6 +15,7 @@ from blender_overlay_addon.job_manager import JobManager
 from blender_overlay_addon.transport import TransportServer
 from overlay_server import server
 from overlay_server.client_transport import BlenderOverlayClient
+from overlay_server.schemas.actions import CreatePrimitiveAction
 
 
 class TestEndToEndOverlay(unittest.TestCase):
@@ -109,28 +110,26 @@ class TestEndToEndOverlay(unittest.TestCase):
         self.assertEqual(parsed["active_object"], "Cube")
 
     def test_tool_blender_execute_action_create_primitive(self):
-        output = server.blender_execute_action(
+        action_param = CreatePrimitiveAction(
             action="mesh.create_primitive",
-            parameters={
-                "primitive_type": "CYLINDER",
-                "name": "Tower",
-                "location": [0.0, 0.0, 2.0],
-                "scale": [1.0, 1.0, 4.0],
-            },
+            primitive_type="CYLINDER",
+            name="Tower",
+            location=(0.0, 0.0, 2.0),
+            scale=(1.0, 1.0, 4.0),
         )
+        output = server.blender_execute_action(params=action_param)
         parsed = json.loads(output)
         self.assertTrue(parsed["created"])
         self.assertEqual(parsed["name"], "Tower")
 
     def test_tool_blender_execute_action_validation_error(self):
-        output = server.blender_execute_action(
-            action="mesh.create_primitive",
-            parameters={
-                "primitive_type": "NOT_A_PRIMITIVE",
-                "name": "Bad",
-            },
-        )
-        self.assertIn("validation error", output.lower())
+        from pydantic import ValidationError
+        with self.assertRaises(ValidationError):
+            CreatePrimitiveAction(
+                action="mesh.create_primitive",
+                primitive_type="NOT_A_PRIMITIVE",  # type: ignore
+                name="Bad",
+            )
 
     def test_tool_blender_capture_preview(self):
         contents = server.blender_capture_preview(resolution=(512, 512), shading_type="SOLID")
