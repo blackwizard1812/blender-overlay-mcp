@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "blender-overlay-mcp"
+version = "1.0.0"
+description = "Secure, token-efficient Model Context Protocol (MCP) overlay server and bridge for Blender"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [
+    {name = "Blender Overlay MCP Contributors"}
+]
+license = {text = "GPL-3.0-or-later"}
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "mcp>=1.26.0,<2",
+    "pydantic>=2.0.0",
+]
+
+[project.scripts]
+blender-overlay-mcp = "overlay_server.server:main"
+
+[tool.setuptools.packages.find]
+include = ["overlay_server*"]
